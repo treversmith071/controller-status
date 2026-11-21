@@ -1,0 +1,46 @@
+# Controller Status
+
+A tiny macOS menu bar app that shows a 🎮 icon while a game controller is connected and hides it when none is.
+
+- **Hover** over the icon: it slides open to the left and shows each controller's battery, drawn inside a battery outline, iPhone style. While you hover it refreshes every 2 seconds.
+- **Low battery:** at 20% or below (and not charging), the battery turns red and the icon stays open by itself, so you notice without hovering.
+- **Charging:** a ⚡ appears next to the battery.
+- **Left-click:** opens System Settings → Game Controllers.
+- **Right-click** (or Control-click): lists the connected controllers and their battery, plus **Open at Login** and **Quit**.
+
+It works with any controller macOS supports (it appears in System Settings → Game Controllers): Nintendo Switch Pro Controller, Xbox, PlayStation and others. Several controllers show side by side. A controller that doesn't report its battery shows a dash.
+
+## Requirements
+
+- macOS 14 or later
+- Xcode or the Xcode command line tools (`xcode-select --install`), for `swiftc`
+
+## Build and install
+
+```sh
+git clone https://github.com/treversmith071/controller-status.git
+cd controller-status
+./build.sh --install
+```
+
+This builds the app, signs it ad hoc, copies it to `~/Applications/Controller Status.app` and starts it. Run `./build.sh` without `--install` to only build into `build/`.
+
+The icon appears only while a controller is connected. To have it start after a restart, right-click the icon and choose **Open at Login**, or run:
+
+```sh
+open ~/Applications/"Controller Status.app" --args --open-at-login /tmp/controller-status-login.txt
+```
+
+## How it works
+
+One Swift file, `main.swift`, with no dependencies beyond Apple's frameworks:
+
+- **GameController** for connect and disconnect notifications and battery levels (`GCController.battery`).
+- **AppKit** for the menu bar item. The icon sits pinned at the item's left; on hover the item widens, frame by frame in step with the display, and the battery fades in. The pointer is tracked while expanded, because the item moves under it as it widens.
+- **ServiceManagement** for Open at Login.
+
+It runs as a menu bar–only app (no Dock icon) and checks the battery every 30 seconds in the background.
+
+## Uninstall
+
+Right-click the icon → **Quit Controller Status**, turn off Open at Login (System Settings → General → Login Items), then delete `~/Applications/Controller Status.app`.
