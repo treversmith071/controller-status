@@ -32,6 +32,10 @@ cd controller-status
 
 This builds the app, signs it ad hoc, copies it to `~/Applications/Controller Status.app` and starts it. Run `./build.sh` without `--install` to only build into `build/`.
 
+### On another Mac, from the OOT-Test drive
+
+`./build.sh --drive` builds the app and copies it, with `installer/Install Controller Status.command`, into a **Controller Status** folder on the OOT-Test drive (or `./build.sh --drive /Volumes/<other>`). On another Mac with Apple silicon, double-click **Install Controller Status.command** on the drive: it opens Terminal, installs the app in that Mac's `~/Applications`, starts it and turns on Open at Login. Full Screen then asks for Accessibility permission there the first time. Run `./build.sh --drive` again after a change so the drive's copy keeps up.
+
 The icon appears only while a controller is connected. To have it start after a restart, right-click the icon and choose **Open at Login**, or run:
 
 ```sh
