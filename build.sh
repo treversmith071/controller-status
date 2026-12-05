@@ -7,7 +7,7 @@ APP="build/Controller Status.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS"
 cp Info.plist "$APP/Contents/Info.plist"
-swiftc -O -swift-version 5 main.swift -o "$APP/Contents/MacOS/ControllerStatus" \
+swiftc -O -swift-version 5 main.swift ShareMenu.swift -o "$APP/Contents/MacOS/ControllerStatus" \
   -framework AppKit -framework GameController -framework ServiceManagement -framework QuartzCore
 codesign --force --sign - "$APP"
 if [ "$1" = "--install" ]; then

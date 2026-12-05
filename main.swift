@@ -2,13 +2,15 @@
 // connected and disappears when none is. Hovering anywhere over its menu bar
 // slot widens it to the left and reveals the live battery level. Left click
 // opens System Settings > Game Controllers; right click (or Control-click)
-// shows a small menu.
+// shows a small menu. Capture on a Switch controller opens ShareMenu.
 import AppKit
 import GameController
 import ServiceManagement
 
 final class AppDelegate: NSResponder, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
+    private var shareMenu: ShareMenu!
+    private let captureSignal = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
     private let settingsURL = URL(string: "x-apple.systempreferences:com.apple.Game-Controller-Settings.extension")!
 
     // Layout: the icon is pinned to the item's left edge and never moves inside
@@ -39,6 +41,7 @@ final class AppDelegate: NSResponder, NSApplicationDelegate {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.title = ""
         button.image = nil
+        shareMenu = ShareMenu(statusItem: statusItem)
 
         let container = NSView(frame: button.bounds)
         container.autoresizingMask = [.width, .height]
@@ -73,6 +76,12 @@ final class AppDelegate: NSResponder, NSApplicationDelegate {
         GCController.stopWirelessControllerDiscovery()
         refresh()
 
+        // For trying the Capture menu without the controller:
+        // kill -USR1 $(pgrep -x ControllerStatus)
+        signal(SIGUSR1, SIG_IGN)
+        captureSignal.setEventHandler { [weak self] in self?.shareMenu.capturePressed() }
+        captureSignal.resume()
+
         // `--open-at-login <status file>`: the same as choosing Open at Login in
         // the menu, for turning it on from Terminal; writes the result.
         let args = CommandLine.arguments
@@ -97,6 +106,8 @@ final class AppDelegate: NSResponder, NSApplicationDelegate {
         DispatchQueue.main.async {
             let controllers = GCController.controllers()
             self.statusItem.isVisible = !controllers.isEmpty
+            controllers.forEach(self.shareMenu.attach)
+            if controllers.isEmpty { self.shareMenu.close(returnFocus: true) }
             if controllers.isEmpty { self.collapseNow() } else { self.updateExpansion() }
         }
     }
