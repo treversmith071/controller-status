@@ -8,10 +8,12 @@ A tiny macOS menu bar app that shows a 🎮 icon while a game controller is conn
 - **Left-click:** opens System Settings → Game Controllers.
 - **Right-click** (or Control-click): lists the connected controllers and their battery, plus **Open at Login** and **Quit**.
 - **Capture button** (Switch controllers): opens a small menu below the icon, with **Cancel** selected and the focus taken from every other window:
-  - while *Ocarina of Time* is running: **Quit Game** (the same as ⌘Q) or **Cancel** (back to the game);
+  - while *Ocarina of Time* is running: **Quit Game** (the same as ⌘Q), **Full Screen** (**Exit Full Screen** when it already is) or **Cancel** (back to the game);
   - otherwise, while the **OOT-Test** drive is plugged in: **Eject OOT-Test** or **Cancel**.
 
-  Move with the d-pad or left stick, choose with **A**; **B** or Capture again cancels. The arrow keys, Return, Escape and the mouse work too. With neither the game running nor the drive plugged in, Capture does nothing. The game and drive are matched in `ShareMenu.swift` (`gameBundleID`, `driveName`). To try the menu without the controller: `kill -USR1 $(pgrep -x ControllerStatus)`.
+  Move with the d-pad or left stick, choose with **A**; **B** or Capture again cancels. The arrow keys, Return, Escape and the mouse work too. With neither the game running nor the drive plugged in, Capture does nothing. While the menu bar is hidden (an app in full screen), a controller icon appears where the menu bar icon sits, so the menu still drops down from it.
+
+  **Full Screen needs Accessibility permission** (System Settings → Privacy & Security → Accessibility); macOS asks the first time. The app is signed ad hoc, so every rebuild is a new app to macOS: after `./build.sh --install`, remove **Controller Status** from that list with − and add `~/Applications/Controller Status.app` again with +. A switch that shows on but belongs to an older build does nothing. The game and drive are matched in `ShareMenu.swift` (`gameBundleID`, `driveName`). To try the menu without the controller: `kill -USR1 $(pgrep -x ControllerStatus)`.
 
 It works with any controller macOS supports (it appears in System Settings → Game Controllers): Nintendo Switch Pro Controller, Xbox, PlayStation and others. Several controllers show side by side. A controller that doesn't report its battery shows a dash.
 

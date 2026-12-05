@@ -1,11 +1,13 @@
 // The Capture-button menu. On a Switch controller, pressing Capture (the
 // Share button) opens a small menu below the menu bar icon:
-//   - while Ocarina of Time is running: Quit Game / Cancel
+//   - while Ocarina of Time is running: Quit Game / Full Screen (or Exit
+//     Full Screen) / Cancel
 //   - otherwise, while the OOT-Test drive is mounted: Eject OOT-Test / Cancel
 // It opens with Cancel selected and takes the focus. The d-pad or left stick
 // moves the selection, A chooses, B (or Capture again) cancels. The arrow
 // keys, Return and Escape, and the mouse, work too.
 import AppKit
+import ApplicationServices
 import GameController
 
 final class ShareMenu: NSObject, NSWindowDelegate {
@@ -13,12 +15,14 @@ final class ShareMenu: NSObject, NSWindowDelegate {
     static let gameBundleName = "Ocarina of Time.app"
     static let driveName = "OOT-Test"
 
-    enum Action { case quitGame(NSRunningApplication), eject(URL), cancel }
+    enum Action { case quitGame(NSRunningApplication), fullScreen(NSRunningApplication, enter: Bool), eject(URL), cancel }
     struct Item { let title: String; let action: Action }
 
     private let statusItem: NSStatusItem
     private var panel: MenuPanel?
     private var view: MenuView?
+    /// The stand-in icon shown while the menu bar is hidden (a full screen app).
+    private var stand: NSPanel?
     private var items: [Item] = []
     private var selected = 0
     /// The app given the focus back on Cancel: the game, or whatever was in front.
@@ -60,7 +64,9 @@ final class ShareMenu: NSObject, NSWindowDelegate {
     func capturePressed() {
         if isOpen { cancel(); return }
         if let game = Self.runningGame() {
+            let full = Self.isFullScreen(game)
             open([Item(title: "Quit Game", action: .quitGame(game)),
+                  Item(title: full ? "Exit Full Screen" : "Full Screen", action: .fullScreen(game, enter: !full)),
                   Item(title: "Cancel", action: .cancel)], returnTo: game)
         } else if let drive = Self.driveURL() {
             open([Item(title: "Eject \(Self.driveName)", action: .eject(drive)),
@@ -127,7 +133,7 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         view.frame = effect.bounds
         panel.contentView = effect
 
-        panel.setFrameTopLeftPoint(anchorPoint(width: size.width))
+        panel.setFrameTopLeftPoint(placeStandIn(menuWidth: size.width))
         self.panel = panel
         self.view = view
 
@@ -142,15 +148,61 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
     }
 
-    /// Just below the icon, left edges aligned, as a status item's menu opens.
-    private func anchorPoint(width: CGFloat) -> NSPoint {
-        if let button = statusItem.button, let window = button.window, let screen = window.screen ?? NSScreen.main {
-            let icon = window.convertToScreen(button.convert(button.bounds, to: nil))
-            let x = min(icon.minX, screen.frame.maxX - 8 - width)
+    /// Where the menu's top left goes: just below the icon, left edges aligned,
+    /// as a status item's menu opens. While the menu bar is hidden (a full
+    /// screen app), shows a stand-in icon where the real one sits, so the menu
+    /// still visibly comes from it.
+    private func placeStandIn(menuWidth: CGFloat) -> NSPoint {
+        guard let button = statusItem.button, let window = button.window, let screen = NSScreen.main else {
+            let screen = NSScreen.main?.frame ?? .zero
+            return NSPoint(x: screen.maxX - 240, y: screen.maxY - 30)
+        }
+        let icon = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let x = min(icon.minX, screen.frame.maxX - 8 - menuWidth)
+        guard Self.menuBarHidden(itemWindow: window, screen: screen) else {
             return NSPoint(x: x, y: window.frame.minY - 4)
         }
-        let screen = NSScreen.main?.frame ?? .zero
-        return NSPoint(x: screen.maxX - 240, y: screen.maxY - 30)
+        // The bar's band at the top of the screen, as tall as the menu bar.
+        let barHeight = window.frame.height
+        let pillHeight = min(barHeight - 6, 30), pillWidth = max(icon.width + 10, 40)
+        let frame = NSRect(x: icon.midX - pillWidth / 2, y: screen.frame.maxY - barHeight + (barHeight - pillHeight) / 2,
+                           width: pillWidth, height: pillHeight)
+        let stand = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        stand.isOpaque = false
+        stand.backgroundColor = .clear
+        stand.hasShadow = true
+        stand.level = .popUpMenu
+        stand.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        stand.isReleasedWhenClosed = false
+        stand.ignoresMouseEvents = true
+        let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
+        effect.material = .menu
+        effect.state = .active
+        effect.blendingMode = .behindWindow
+        effect.maskImage = Self.roundedMask(radius: pillHeight / 2)
+        let glyph = NSImageView(frame: effect.bounds)
+        glyph.image = NSImage(systemSymbolName: "gamecontroller.fill", accessibilityDescription: "Game controller")?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+        glyph.contentTintColor = .labelColor
+        glyph.imageScaling = .scaleNone
+        effect.addSubview(glyph)
+        stand.contentView = effect
+        stand.orderFrontRegardless()
+        self.stand = stand
+        return NSPoint(x: min(frame.minX, screen.frame.maxX - 8 - menuWidth), y: frame.minY - 4)
+    }
+
+    /// The menu bar is hidden: the icon's window has slid off the screen, or a
+    /// window on screen covers the whole display (an app in full screen).
+    private static func menuBarHidden(itemWindow: NSWindow, screen: NSScreen) -> Bool {
+        if itemWindow.frame.minY >= screen.frame.maxY - 1 || !itemWindow.occlusionState.contains(.visible) { return true }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { w in
+            guard (w[kCGWindowLayer as String] as? Int) == 0,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: b) else { return false }
+            return rect.size == screen.frame.size
+        }
     }
 
     private static func roundedMask(radius: CGFloat) -> NSImage {
@@ -210,10 +262,74 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         case .quitGame(let game):
             close(returnFocus: false)
             game.terminate()   // the quit Apple event, as ⌘Q sends
+        case .fullScreen(let game, let enter):
+            close(returnFocus: true)   // the game takes the focus back first
+            setFullScreen(game, enter: enter)
         case .eject(let url):
             let back = returnTo
             close(returnFocus: true)
             eject(url, returnTo: back)
+        }
+    }
+
+    // MARK: full screen, through Accessibility (the game isn't scriptable)
+
+    /// The game's window: its main window, else its largest standard window.
+    private static func gameWindow(_ game: NSRunningApplication) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(game.processIdentifier)
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &value) == .success,
+           let value, CFGetTypeID(value) == AXUIElementGetTypeID() {
+            return (value as! AXUIElement)
+        }
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return nil }
+        func string(_ w: AXUIElement, _ attr: String) -> String? {
+            var v: CFTypeRef?
+            return AXUIElementCopyAttributeValue(w, attr as CFString, &v) == .success ? v as? String : nil
+        }
+        func area(_ w: AXUIElement) -> CGFloat {
+            var v: CFTypeRef?
+            var size = CGSize.zero
+            if AXUIElementCopyAttributeValue(w, kAXSizeAttribute as CFString, &v) == .success, let v {
+                AXValueGetValue(v as! AXValue, .cgSize, &size)
+            }
+            return size.width * size.height
+        }
+        let standard = windows.filter { string($0, kAXSubroleAttribute) == kAXStandardWindowSubrole }
+        return (standard.isEmpty ? windows : standard).max { area($0) < area($1) }
+    }
+
+    /// Whether the game is in full screen. Read through Accessibility once it
+    /// is allowed; until then, whether a window of the game fills a screen.
+    static func isFullScreen(_ game: NSRunningApplication) -> Bool {
+        if AXIsProcessTrusted(), let window = gameWindow(game) {
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value) == .success,
+               let full = value as? Bool {
+                return full
+            }
+        }
+        let screens = NSScreen.screens.map(\.frame.size)
+        let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) == game.processIdentifier,
+                  (w[kCGWindowLayer as String] as? Int) == 0,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: b) else { return false }
+            return screens.contains(rect.size)
+        }
+    }
+
+    /// Asks for the Accessibility permission the first time (macOS shows its
+    /// prompt; the change happens on the next try once it is allowed).
+    private func setFullScreen(_ game: NSRunningApplication, enter: Bool) {
+        let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        guard AXIsProcessTrustedWithOptions(prompt) else { return }
+        // A moment for the game to come forward before its window changes.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            guard !game.isTerminated, let window = Self.gameWindow(game) else { return }
+            AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, enter as CFBoolean)
         }
     }
 
@@ -249,6 +365,8 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         self.panel = nil
         view = nil
         panel.orderOut(nil)
+        stand?.orderOut(nil)
+        stand = nil
         statusItem.button?.highlight(false)
     }
 
