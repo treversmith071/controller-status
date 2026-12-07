@@ -75,11 +75,20 @@ final class ShareMenu: NSObject, NSWindowDelegate {
     }
 
     /// The game's window process. The bundle runs two processes under its id: a
-    /// background launcher (nxnative) and its child, the app with the window
-    /// (dmhost). Only the second answers ⌘Q's quit and can take the focus.
+    /// launcher (nxnative) and its child, the app with the window (dmhost).
+    /// Only the second answers ⌘Q's quit and has the window to change. The
+    /// launcher is a background process, except when it has shown its settings
+    /// window at launch: then it is a regular app too, so the process with a
+    /// game window decides, and the activation policy only breaks a tie.
     private static func runningGame() -> NSRunningApplication? {
         let matches = NSWorkspace.shared.runningApplications.filter(isGame)
-        return matches.first { $0.activationPolicy == .regular } ?? matches.first
+        let windowed = Set((CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [])
+            .filter { ($0[kCGWindowLayer as String] as? Int) == 0 }
+            .compactMap { $0[kCGWindowOwnerPID as String] as? pid_t })
+        return matches.first { windowed.contains($0.processIdentifier) && $0.activationPolicy == .regular }
+            ?? matches.first { windowed.contains($0.processIdentifier) }
+            ?? matches.first { $0.activationPolicy == .regular }
+            ?? matches.first
     }
 
     private static func isGame(_ app: NSRunningApplication) -> Bool {
