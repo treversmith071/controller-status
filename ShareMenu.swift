@@ -500,10 +500,47 @@ final class MenuView: NSView {
     override func mouseUp(with event: NSEvent) { if let i = row(at: event) { onClick?(i) } }
 }
 
-/// The Mac's output volume: the default output device's main volume, as the
-/// volume keys and the menu bar's Sound control set it.
+/// The Mac's output volume.
 enum SystemVolume {
+    /// One step up (by 1) or down (by -1). With Accessibility allowed, presses
+    /// the volume key, so macOS changes it and shows its volume indicator;
+    /// otherwise sets the default output's volume directly, with no indicator.
     static func step(_ by: Int) {
+        if AXIsProcessTrusted(), pressVolumeKey(up: by > 0) { return }
+        askForAccessibility()
+        setDirectly(by)
+    }
+
+    private static var asked = false
+
+    /// The first time without Accessibility, shows macOS's prompt to allow it.
+    private static func askForAccessibility() {
+        guard !asked else { return }
+        asked = true
+        let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(prompt)
+    }
+
+    /// Posts the volume up or down key's press and release, as the keyboard sends
+    /// them: a system-defined event of subtype 8 (an auxiliary key), the key
+    /// (NX_KEYTYPE_SOUND_UP 0, NX_KEYTYPE_SOUND_DOWN 1) in data1's high 16 bits,
+    /// 0xA for down or 0xB for up in the next 8.
+    private static func pressVolumeKey(up: Bool) -> Bool {
+        let key = up ? 0 : 1
+        for state in [0xA, 0xB] {
+            guard let event = NSEvent.otherEvent(with: .systemDefined, location: .zero,
+                                                 modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state) << 8),
+                                                 timestamp: 0, windowNumber: 0, context: nil, subtype: 8,
+                                                 data1: (key << 16) | (state << 8), data2: -1),
+                  let cg = event.cgEvent else { return false }
+            cg.post(tap: .cghidEventTap)
+        }
+        return true
+    }
+
+    /// The default output device's main volume, as the menu bar's Sound control
+    /// sets it, in the keys' sixteenths.
+    private static func setDirectly(_ by: Int) {
         guard let device = defaultOutput() else { return }
         var volume = Float32(0)
         guard get(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, &volume) else { return }
