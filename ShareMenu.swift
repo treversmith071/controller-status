@@ -1,13 +1,17 @@
 // The Capture-button menu. On a Switch controller, pressing Capture (the
 // Share button) opens a small menu below the menu bar icon:
-//   - while Ocarina of Time is running: Quit Game / Full Screen (or Exit
-//     Full Screen) / Cancel
+//   - while Ocarina of Time is running: Quit Game / <L Volume R> / Full
+//     Screen (or Exit Full Screen) / Cancel. With <L Volume R> selected, L
+//     and R (or the left and right arrow keys) turn the Mac's volume down
+//     and up, and the menu stays open.
 //   - otherwise, while the OOT-Test drive is mounted: Eject OOT-Test / Cancel
 // It opens with Cancel selected and takes the focus. The d-pad or left stick
 // moves the selection, A chooses, B (or Capture again) cancels. The arrow
 // keys, Return and Escape, and the mouse, work too.
 import AppKit
 import ApplicationServices
+import AudioToolbox
+import CoreAudio
 import GameController
 
 final class ShareMenu: NSObject, NSWindowDelegate {
@@ -15,7 +19,7 @@ final class ShareMenu: NSObject, NSWindowDelegate {
     static let gameBundleName = "Ocarina of Time.app"
     static let driveName = "OOT-Test"
 
-    enum Action { case quitGame(NSRunningApplication), fullScreen(NSRunningApplication, enter: Bool), eject(URL), cancel }
+    enum Action { case quitGame(NSRunningApplication), volume, fullScreen(NSRunningApplication, enter: Bool), eject(URL), cancel }
     struct Item { let title: String; let action: Action }
 
     private let statusItem: NSStatusItem
@@ -57,6 +61,8 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         g.buttonA.pressedChangedHandler = { [weak self] _, _, down in if down { self?.choose() } }
         g.buttonB.pressedChangedHandler = { [weak self] _, _, down in if down { self?.cancel() } }
         g.leftThumbstick.yAxis.valueChangedHandler = { [weak self] _, y in self?.stick(y) }
+        g.leftShoulder.pressedChangedHandler = { [weak self] _, _, down in if down { self?.volume(-1) } }
+        g.rightShoulder.pressedChangedHandler = { [weak self] _, _, down in if down { self?.volume(1) } }
     }
 
     // MARK: opening
@@ -66,6 +72,7 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         if let game = Self.runningGame() {
             let full = Self.isFullScreen(game)
             open([Item(title: "Quit Game", action: .quitGame(game)),
+                  Item(title: "<L Volume R>", action: .volume),
                   Item(title: full ? "Exit Full Screen" : "Full Screen", action: .fullScreen(game, enter: !full)),
                   Item(title: "Cancel", action: .cancel)], returnTo: game)
         } else if let drive = Self.driveURL() {
@@ -251,6 +258,8 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         switch key {
         case .up: move(-1)
         case .down: move(1)
+        case .left: volume(-1)
+        case .right: volume(1)
         case .choose: choose()
         case .cancel: cancel()
         }
@@ -268,6 +277,8 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         switch items[selected].action {
         case .cancel:
             close(returnFocus: true)
+        case .volume:
+            break   // L and R change it; A leaves the menu open
         case .quitGame(let game):
             close(returnFocus: false)
             game.terminate()   // the quit Apple event, as ⌘Q sends
@@ -279,6 +290,15 @@ final class ShareMenu: NSObject, NSWindowDelegate {
             close(returnFocus: true)
             eject(url, returnTo: back)
         }
+    }
+
+    // MARK: volume
+
+    /// L (by -1) or R (by 1) while <L Volume R> is selected: one step of the
+    /// default output's volume, a sixteenth as the volume keys move it.
+    private func volume(_ by: Int) {
+        guard isOpen, items.indices.contains(selected), case .volume = items[selected].action else { return }
+        SystemVolume.step(by)
     }
 
     // MARK: full screen, through Accessibility (the game isn't scriptable)
@@ -388,7 +408,7 @@ final class ShareMenu: NSObject, NSWindowDelegate {
 
 /// A borderless panel that can take the focus and passes the menu keys on.
 final class MenuPanel: NSPanel {
-    enum Key { case up, down, choose, cancel }
+    enum Key { case up, down, left, right, choose, cancel }
     var onKey: ((Key) -> Void)?
 
     override var canBecomeKey: Bool { true }
@@ -398,6 +418,8 @@ final class MenuPanel: NSPanel {
         switch event.keyCode {
         case 126: onKey?(.up)
         case 125: onKey?(.down)
+        case 123: onKey?(.left)
+        case 124: onKey?(.right)
         case 36, 76, 49: onKey?(.choose)   // Return, Enter, Space
         case 53: onKey?(.cancel)            // Escape
         default: super.keyDown(with: event)
@@ -476,4 +498,52 @@ final class MenuView: NSView {
 
     override func mouseMoved(with event: NSEvent) { if let i = row(at: event) { onHover?(i) } }
     override func mouseUp(with event: NSEvent) { if let i = row(at: event) { onClick?(i) } }
+}
+
+/// The Mac's output volume: the default output device's main volume, as the
+/// volume keys and the menu bar's Sound control set it.
+enum SystemVolume {
+    static func step(_ by: Int) {
+        guard let device = defaultOutput() else { return }
+        var volume = Float32(0)
+        guard get(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, &volume) else { return }
+        // Round to the nearest sixteenth first, so steps land where the keys' do.
+        let steps = (volume * 16).rounded() + Float32(by)
+        var new = min(max(steps / 16, 0), 1)
+        set(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, &new)
+        // Muted at the bottom, unmuted on the way up, as the keys do.
+        var mute: UInt32 = new == 0 ? 1 : 0
+        set(device, kAudioDevicePropertyMute, &mute)
+    }
+
+    private static func defaultOutput() -> AudioObjectID? {
+        var device = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
+        return status == noErr && device != kAudioObjectUnknown ? device : nil
+    }
+
+    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput,
+                                   mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private static func get<T: BitwiseCopyable>(_ device: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
+        var address = address(selector)
+        guard AudioObjectHasProperty(device, &address) else { return false }
+        var size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr
+    }
+
+    @discardableResult
+    private static func set<T: BitwiseCopyable>(_ device: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
+        var address = address(selector)
+        var settable: DarwinBoolean = false
+        guard AudioObjectHasProperty(device, &address),
+              AudioObjectIsPropertySettable(device, &address, &settable) == noErr, settable.boolValue else { return false }
+        return AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<T>.size), &value) == noErr
+    }
 }
