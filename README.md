@@ -7,11 +7,12 @@ A tiny macOS menu bar app that shows a 🎮 icon while a game controller is conn
 - **Charging:** a ⚡ appears next to the battery.
 - **Left-click:** opens System Settings → Game Controllers.
 - **Right-click** (or Control-click): lists the connected controllers and their battery, plus **Open at Login** and **Quit**.
-- **Capture button** (Switch controllers): opens a small menu below the icon, with **Cancel** selected and the focus taken from every other window:
+- **Capture button** (Switch controllers): opens a small menu below the icon, with **Cancel** selected and the focus taken from every other window. While it is open the icon slides open to show the battery, as on hover, and closes again with the menu. **Disconnect Controller** is always the top item: it disconnects the controller that pressed Capture, as **Disconnect Controller** in System Settings → Game Controllers does (it stays paired; press a button to reconnect). macOS asks for Bluetooth permission the first time. Below it:
   - while *Ocarina of Time* is running: **Quit Game** (the same as ⌘Q), **Full Screen** (**Exit Full Screen** when it already is) or **Cancel** (back to the game);
-  - otherwise, while the **OOT-Test** drive is plugged in: **Eject OOT-Test** or **Cancel**.
+  - otherwise, while the **OOT-Test** drive is plugged in: **Eject OOT-Test** or **Cancel**;
+  - otherwise just **Cancel**.
 
-  Move with the d-pad or left stick, choose with **A**; **B** or Capture again cancels. The arrow keys, Return, Escape and the mouse work too. With neither the game running nor the drive plugged in, Capture does nothing. While the menu bar is hidden (an app in full screen), a controller icon appears where the menu bar icon sits, so the menu still drops down from it.
+  Move with the d-pad or left stick, choose with **A**; **B** or Capture again cancels. The arrow keys, Return, Escape and the mouse work too. While the menu bar is hidden (an app in full screen), a controller icon appears where the menu bar icon sits, so the menu still drops down from it.
 
   **Full Screen needs Accessibility permission** (System Settings → Privacy & Security → Accessibility); macOS asks the first time. The app is signed ad hoc, so every rebuild is a new app to macOS: after `./build.sh --install`, remove **Controller Status** from that list with − and add `~/Applications/Controller Status.app` again with +. A switch that shows on but belongs to an older build does nothing. The game and drive are matched in `ShareMenu.swift` (`gameBundleID`, `driveName`). To try the menu without the controller: `kill -USR1 $(pgrep -x ControllerStatus)`.
 
@@ -49,6 +50,7 @@ Two Swift files, `main.swift` and `ShareMenu.swift` (the Capture menu), with no 
 - **GameController** for connect and disconnect notifications and battery levels (`GCController.battery`).
 - **AppKit** for the menu bar item. The icon sits pinned at the item's left; on hover the item widens, frame by frame in step with the display, and the battery fades in. The pointer is tracked while expanded, because the item moves under it as it widens.
 - **ServiceManagement** for Open at Login.
+- **IOBluetooth** for Disconnect Controller: it closes the Bluetooth connection of the connected device with the controller's name (GameController doesn't say which Bluetooth device a controller is).
 - The Capture menu is a borderless panel drawn like a menu (an `NSMenu` can't be driven by a controller). It is a background app, so `NSApp.activate` is refused (cooperative activation); it asks Launch Services to open itself instead, which brings it forward.
 
 It runs as a menu bar–only app (no Dock icon) and checks the battery every 30 seconds in the background.

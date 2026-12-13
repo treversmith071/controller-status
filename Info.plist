@@ -10,4 +10,5 @@
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>GCSupportsControllerUserInteraction</key><true/>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Disconnect Controller closes the controller's Bluetooth connection.</string>
 </dict></plist>

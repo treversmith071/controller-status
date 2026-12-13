@@ -2,7 +2,8 @@
 // connected and disappears when none is. Hovering anywhere over its menu bar
 // slot widens it to the left and reveals the live battery level. Left click
 // opens System Settings > Game Controllers; right click (or Control-click)
-// shows a small menu. Capture on a Switch controller opens ShareMenu.
+// shows a small menu. Capture on a Switch controller opens ShareMenu, and the
+// item widens to show the battery while that menu is open.
 import AppKit
 import GameController
 import ServiceManagement
@@ -42,6 +43,11 @@ final class AppDelegate: NSResponder, NSApplicationDelegate {
         button.title = ""
         button.image = nil
         shareMenu = ShareMenu(statusItem: statusItem)
+        shareMenu.expandItem = { [weak self] open in
+            guard let self else { return 0 }
+            self.menuOpen = open
+            return self.updateExpansion()
+        }
 
         let container = NSView(frame: button.bounds)
         container.autoresizingMask = [.width, .height]
@@ -178,11 +184,13 @@ final class AppDelegate: NSResponder, NSApplicationDelegate {
     }
 
 
-    // MARK: expansion: on hover, and held open while a battery is low
+    // MARK: expansion: on hover, while the Capture menu is open, and held open while a battery is low
 
     /// At or below this level, and not charging, the battery stays shown.
     private let lowLevel: Float = 0.2
     private var expanded = false
+    /// The Capture menu is open: the battery shows until it closes.
+    private var menuOpen = false
     private var batteryTimer: Timer?
 
     private var batteryLow: Bool {
@@ -232,10 +240,12 @@ final class AppDelegate: NSResponder, NSApplicationDelegate {
         updateExpansion()
     }
 
-    /// Shows the battery while hovered or while any controller is low;
-    /// otherwise shows the icon alone. Also redraws the level when shown.
-    private func updateExpansion() {
-        let want = !GCController.controllers().isEmpty && (hovering || batteryLow)
+    /// Shows the battery while hovered, while the Capture menu is open or while
+    /// any controller is low; otherwise shows the icon alone. Also redraws the
+    /// level when shown. Returns the width the item is heading to.
+    @discardableResult
+    private func updateExpansion() -> CGFloat {
+        let want = !GCController.controllers().isEmpty && (hovering || menuOpen || batteryLow)
         if want {
             let width = setLabel()
             if !expanded {
@@ -246,10 +256,12 @@ final class AppDelegate: NSResponder, NSApplicationDelegate {
             } else {
                 animTo = width
             }
+            return width
         } else if expanded {
             expanded = false
             animate(width: collapsedWidth, labelAlpha: 0)
         }
+        return collapsedWidth
     }
 
     private func collapseNow() {

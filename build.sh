@@ -10,7 +10,7 @@ mkdir -p "$APP/Contents/MacOS"
 cp Info.plist "$APP/Contents/Info.plist"
 swiftc -O -swift-version 5 main.swift ShareMenu.swift -o "$APP/Contents/MacOS/ControllerStatus" \
   -framework AppKit -framework GameController -framework ServiceManagement -framework QuartzCore \
-  -framework CoreAudio -framework AudioToolbox
+  -framework CoreAudio -framework AudioToolbox -framework IOBluetooth
 codesign --force --sign - "$APP"
 if [ "$1" = "--drive" ]; then
   # The installer folder on the OOT-Test drive: the app and a double-click

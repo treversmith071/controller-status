@@ -1,10 +1,14 @@
 // The Capture-button menu. On a Switch controller, pressing Capture (the
-// Share button) opens a small menu below the menu bar icon:
+// Share button) opens a small menu below the menu bar icon, which widens to
+// show the battery while the menu is open. Disconnect Controller is always
+// first (it disconnects the controller that pressed Capture, as System
+// Settings' Disconnect Controller does), then:
 //   - while Ocarina of Time is running: Quit Game / <L Volume R> / Full
 //     Screen (or Exit Full Screen) / Cancel. With <L Volume R> selected, L
 //     and R (or the left and right arrow keys) turn the Mac's volume down
 //     and up, and the menu stays open.
 //   - otherwise, while the OOT-Test drive is mounted: Eject OOT-Test / Cancel
+//   - otherwise just Cancel
 // It opens with Cancel selected and takes the focus. The d-pad or left stick
 // moves the selection, A chooses, B (or Capture again) cancels. The arrow
 // keys, Return and Escape, and the mouse, work too.
@@ -13,13 +17,14 @@ import ApplicationServices
 import AudioToolbox
 import CoreAudio
 import GameController
+import IOBluetooth
 
 final class ShareMenu: NSObject, NSWindowDelegate {
     static let gameBundleID = "org.nxnative.0400486024dec000"
     static let gameBundleName = "Ocarina of Time.app"
     static let driveName = "OOT-Test"
 
-    enum Action { case quitGame(NSRunningApplication), volume, fullScreen(NSRunningApplication, enter: Bool), eject(URL), cancel }
+    enum Action { case disconnect(GCController?), quitGame(NSRunningApplication), volume, fullScreen(NSRunningApplication, enter: Bool), eject(URL), cancel }
     struct Item { let title: String; let action: Action }
 
     private let statusItem: NSStatusItem
@@ -33,6 +38,11 @@ final class ShareMenu: NSObject, NSWindowDelegate {
     private var returnTo: NSRunningApplication?
     /// Where the left stick is: 1 up, -1 down, 0 centred. A move is one step.
     private var stickZone = 0
+
+    /// Widens the menu bar item to show the battery while the menu is open
+    /// (true) and lets it go back when it closes (false). Returns the width the
+    /// item is heading to, so the menu can line up with its left edge.
+    var expandItem: ((Bool) -> CGFloat)?
 
     init(statusItem: NSStatusItem) {
         self.statusItem = statusItem
@@ -53,7 +63,7 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         if let share = c.physicalInputProfile.buttons[GCInputButtonShare] {
             // Without this macOS may take Capture as a screenshot gesture.
             share.preferredSystemGestureState = .disabled
-            share.pressedChangedHandler = { [weak self] _, _, down in if down { self?.capturePressed() } }
+            share.pressedChangedHandler = { [weak self, weak c] _, _, down in if down { self?.capturePressed(from: c) } }
         }
         guard let g = c.extendedGamepad else { return }
         g.dpad.up.pressedChangedHandler = { [weak self] _, _, down in if down { self?.move(-1) } }
@@ -67,17 +77,25 @@ final class ShareMenu: NSObject, NSWindowDelegate {
 
     // MARK: opening
 
-    func capturePressed() {
+    /// controller: the one whose Capture was pressed (nil from the test signal:
+    /// then the first connected one).
+    func capturePressed(from controller: GCController? = nil) {
         if isOpen { cancel(); return }
+        let disconnect = Item(title: "Disconnect Controller",
+                              action: .disconnect(controller ?? GCController.controllers().first))
         if let game = Self.runningGame() {
             let full = Self.isFullScreen(game)
-            open([Item(title: "Quit Game", action: .quitGame(game)),
+            open([disconnect,
+                  Item(title: "Quit Game", action: .quitGame(game)),
                   Item(title: "<L Volume R>", action: .volume),
                   Item(title: full ? "Exit Full Screen" : "Full Screen", action: .fullScreen(game, enter: !full)),
                   Item(title: "Cancel", action: .cancel)], returnTo: game)
         } else if let drive = Self.driveURL() {
-            open([Item(title: "Eject \(Self.driveName)", action: .eject(drive)),
+            open([disconnect,
+                  Item(title: "Eject \(Self.driveName)", action: .eject(drive)),
                   Item(title: "Cancel", action: .cancel)], returnTo: frontApp())
+        } else {
+            open([disconnect, Item(title: "Cancel", action: .cancel)], returnTo: frontApp())
         }
     }
 
@@ -149,7 +167,8 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         view.frame = effect.bounds
         panel.contentView = effect
 
-        panel.setFrameTopLeftPoint(placeStandIn(menuWidth: size.width))
+        let itemWidth = expandItem?(true)
+        panel.setFrameTopLeftPoint(placeStandIn(menuWidth: size.width, itemWidth: itemWidth))
         self.panel = panel
         self.view = view
 
@@ -167,14 +186,16 @@ final class ShareMenu: NSObject, NSWindowDelegate {
     /// Where the menu's top left goes: just below the icon, left edges aligned,
     /// as a status item's menu opens. While the menu bar is hidden (a full
     /// screen app), shows a stand-in icon where the real one sits, so the menu
-    /// still visibly comes from it.
-    private func placeStandIn(menuWidth: CGFloat) -> NSPoint {
+    /// still visibly comes from it. itemWidth: the width the item is widening
+    /// to; it grows to the left, so its left edge ends up that far from its right.
+    private func placeStandIn(menuWidth: CGFloat, itemWidth: CGFloat?) -> NSPoint {
         guard let button = statusItem.button, let window = button.window, let screen = NSScreen.main else {
             let screen = NSScreen.main?.frame ?? .zero
             return NSPoint(x: screen.maxX - 240, y: screen.maxY - 30)
         }
         let icon = window.convertToScreen(button.convert(button.bounds, to: nil))
-        let x = min(icon.minX, screen.frame.maxX - 8 - menuWidth)
+        let left = itemWidth.map { icon.maxX - $0 } ?? icon.minX
+        let x = min(left, screen.frame.maxX - 8 - menuWidth)
         guard Self.menuBarHidden(itemWindow: window, screen: screen) else {
             return NSPoint(x: x, y: window.frame.minY - 4)
         }
@@ -279,6 +300,12 @@ final class ShareMenu: NSObject, NSWindowDelegate {
             close(returnFocus: true)
         case .volume:
             break   // L and R change it; A leaves the menu open
+        case .disconnect(let controller):
+            let back = returnTo
+            close(returnFocus: true)
+            if let error = Self.disconnect(controller) {
+                open([Item(title: "OK", action: .cancel)], message: error, returnTo: back)
+            }
         case .quitGame(let game):
             close(returnFocus: false)
             game.terminate()   // the quit Apple event, as ⌘Q sends
@@ -290,6 +317,28 @@ final class ShareMenu: NSObject, NSWindowDelegate {
             close(returnFocus: true)
             eject(url, returnTo: back)
         }
+    }
+
+    // MARK: disconnecting
+
+    /// Closes the controller's Bluetooth connection, as System Settings'
+    /// Disconnect Controller does: it stays paired, and a button press brings it
+    /// back. GameController doesn't say which Bluetooth device a controller is,
+    /// so it is found by name among the connected devices (the controller's
+    /// name is the device's: "Pro Controller"), else the one connected gamepad.
+    /// Returns a message when it couldn't.
+    private static func disconnect(_ controller: GCController?) -> String? {
+        let connected = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).filter { $0.isConnected() }
+        let name = controller?.vendorName
+        let gamepads = connected.filter {
+            $0.deviceClassMajor == UInt32(kBluetoothDeviceClassMajorPeripheral) && $0.deviceClassMinor & 0x0F == 0x02
+        }
+        guard let device = connected.first(where: { name != nil && $0.name == name })
+                ?? (gamepads.count == 1 ? gamepads.first : nil) else {
+            return "Couldn't find \(name ?? "the controller") among the Bluetooth devices"
+        }
+        let result = device.closeConnection()
+        return result == kIOReturnSuccess ? nil : "Couldn't disconnect \(device.name ?? "the controller") (error \(result))"
     }
 
     // MARK: volume
@@ -397,6 +446,7 @@ final class ShareMenu: NSObject, NSWindowDelegate {
         stand?.orderOut(nil)
         stand = nil
         statusItem.button?.highlight(false)
+        _ = expandItem?(false)
     }
 
     /// A click in another app or window closes the menu, as a menu does.
